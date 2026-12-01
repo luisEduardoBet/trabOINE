@@ -1,45 +1,23 @@
-"""
-Jogo educativo de Portas Lógicas (Informática na Educação)
-
-Cada válvula do encanamento é controlada por um circuito de portas lógicas.
-Clique na placa com raio de uma válvula para abrir o circuito dela; clique numa
-porta para "Substituir Por" outra (AND, OR, NOT, FIO). A válvula abre quando a
-saída do circuito ("Gate") é 1. Depois clique em "Ligar energia!": a água limpa
-precisa chegar à banheira sem o veneno. Se o tempo acabar, a energia liga sozinha.
-
-Controles:
-  Mouse ............ tudo
-  1, 2, 3... ....... abre o circuito da válvula correspondente (na fase)
-  Espaço / Enter ... liga a energia (na fase)
-  Esc .............. pausa / fecha janelas / volta
-
-Para criar novas fases, veja a lista NIVEIS (tem um passo a passo logo acima dela).
-
-Arquivos opcionais na mesma pasta:
-  title.png ........ imagem do título do menu
-  fonts/*.ttf ...... se existir uma fonte aqui, ela é usada no jogo todo
-"""
 import array
 import glob
 import itertools
 import json
 import math
 import os
+import sys
 
 import pygame
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+DADOS = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else BASE
 
-# Tudo é desenhado numa "tela virtual" 16:9 e depois escalado para a
-# resolução escolhida nas opções. Assim o layout nunca quebra.
 VW, VH = 1280, 720
 
-# ============================ CORES ============================
 FUNDO = "#d7e8ba"
-AZUL = "#38b6ff"          # botões
+AZUL = "#38b6ff"
 AZUL_ONDAS = "#4f9fe0"
-AZUL_ESCURO = "#1d3a6e"   # ícones
-LARANJA = "#f26b3a"       # destaque de seleção (borda laranja do protótipo)
+AZUL_ESCURO = "#1d3a6e"
+LARANJA = "#f26b3a"
 CINZA_PAINEL = "#cdd3da"
 PRETO = "#111111"
 BRANCO = "#ffffff"
@@ -55,13 +33,10 @@ FIO_DESLIGADO = "#5a5a5a"
 RESOLUCOES = [(960, 540), (1280, 720), (1600, 900), (1920, 1080)]
 CONFIG_PADRAO = {"resolucao": 1, "volume": 5, "fonte": 12, "dicas": True, "hud": True}
 PROGRESSO_PADRAO = {"desbloqueadas": 1, "concluidas": []}
-# False = o progresso (fases liberadas/concluídas) some quando o jogo é fechado.
-# True  = o progresso fica salvo no arquivo progresso.json.
-SALVAR_PROGRESSO = False
+SALVAR_PROGRESSO = True
 TEMPO_FASE = 30
-TOTAL_BOTOES_FASE = 15  # quantidade de botões na tela de seleção (3 x 5)
+TOTAL_BOTOES_FASE = 15
 
-# ======================= PORTAS LÓGICAS ========================
 FUNCOES = {
     "AND": lambda v: all(v),
     "OR": lambda v: any(v),
@@ -72,40 +47,19 @@ FUNCOES = {
     "XOR": lambda v: sum(v) % 2 == 1,
     "XNOR": lambda v: sum(v) % 2 == 0,
 }
-UMA_ENTRADA = {"NOT", "FIO"}          # portas que usam só 1 entrada
+UMA_ENTRADA = {"NOT", "FIO"}
 NOMES = {
     "AND": "E (AND)", "OR": "OU (OR)", "NOT": "NÃO (NOT)", "FIO": "FIO",
     "NAND": "NÃO-E (NAND)", "NOR": "NÃO-OU (NOR)",
     "XOR": "OU-EXCLUSIVO (XOR)", "XNOR": "XNOR",
 }
 
-# Se True, as fases marcadas com "em_desenvolvimento" podem ser jogadas (para testar).
 TESTAR_FASES_EM_DESENVOLVIMENTO = False
 
-# ============================ FASES ============================
-# COMO CRIAR UM NOVO MODELO DE FASE
-# ----------------------------------
-# Tudo usa coordenadas da tela virtual (1280 x 720).
-#  "agua":     caminho do cano principal, da torneira até a banheira (lista de pontos;
-#              cada trecho precisa ser horizontal ou vertical). O último ponto é a banheira.
-#  "venenos":  lista de canos de veneno. Cada um começa no barril e o último ponto
-#              precisa cair EM CIMA do cano principal.
-#  "valvulas": cada válvula fica sobre um cano ("pos" precisa estar em cima de um trecho,
-#              longe das curvas). "caixa" é onde fica a placa ⚡ que abre o circuito.
-#              "objetivo" é só para as dicas (1 = precisa abrir, 0 = precisa fechar).
-#  "circuito": árvore de portas. Formato: ["PORTA", entrada1, entrada2]
-#              - a entrada pode ser 0, 1 ou outra porta (lista)
-#              - "NOT" e "FIO" têm só 1 entrada: ["NOT", entrada]
-#              - "!" na frente trava a porta (o aluno não pode trocar): ["!OR", 0, 1]
-#  "opcoes":   portas que aparecem no "Substituir Por" (padrão: AND, OR, NOT, FIO).
-#  "tabelas":  (opcional) tabelas-verdade mostradas na dica, ex.: ("AND", "OR"). Padrão: AND, OR, NOT.
-#  "rodape":   (opcional) as 2 linhas de texto no rodapé da dica.
-# Uma válvula abre quando a saída ("Gate") do circuito dela é 1.
-# O jogador vence se a água chega na banheira e nenhum veneno chega.
 OPCOES_PADRAO = ["AND", "OR", "NOT", "FIO"]
 
 NIVEIS = [
-    {   # ----------------------------- FASE 1 (introdução: NOT) -----------------------------
+    {
         "tempo": 90,
         "dica": "Clique na placa com raio de cada válvula para abrir o circuito dela. A válvula abre "
                 "quando o Gate fica VERDE (saída 1). Clique na porta para trocá-la: a porta NÃO (NOT) "
@@ -124,7 +78,7 @@ NIVEIS = [
              "circuito": ["NOT", 0]},
         ],
     },
-    {   # ----------------------------- FASE 2 (introdução: OR) -----------------------------
+    {
         "tempo": 90,
         "dica": "Agora você conhece a porta OU (OR): a saída é 1 quando pelo menos uma das entradas "
                 "é 1. Na válvula da água a saída precisa virar 1; na do veneno ela precisa ficar 0. "
@@ -142,7 +96,7 @@ NIVEIS = [
              "circuito": ["OR", 0, 1]},
         ],
     },
-    {   # ----------------------------- FASE 3 (introdução: AND) -----------------------------
+    {
         "tempo": 90,
         "dica": "Chegou a porta E (AND): a saída só é 1 quando as DUAS entradas são 1. Compare com a "
                 "OU (OR), que precisa de apenas uma entrada em 1. Escolha a porta certa para abrir "
@@ -160,7 +114,7 @@ NIVEIS = [
              "circuito": ["OR", 1, 0]},
         ],
     },
-    {   # ----------------------------- FASE 4 (antiga Fase 1) -----------------------------
+    {
         "tempo": 60,
         "dica": "Clique nas placas com raio para abrir o circuito de cada válvula. "
                 "Clique numa porta para trocá-la. A válvula abre quando o Gate fica VERDE (saída 1).",
@@ -175,8 +129,7 @@ NIVEIS = [
              "circuito": ["AND", ["OR", 0, 0], 1]},
         ],
     },
-    {   # ----------------------------- FASE 5 (antiga Fase 2) -----------------------------
-        # Modelo em construção: mude "em_desenvolvimento" para False para jogar.
+    {
         "em_desenvolvimento": True,
         "tempo": 90,
         "dica": "Agora são dois barris de veneno! As duas válvulas de veneno precisam ficar fechadas.",
@@ -195,11 +148,10 @@ NIVEIS = [
     },
 ]
 
-# =========================== ARQUIVOS ==========================
 def carregar_json(nome, padrao):
     dados = dict(padrao)
     try:
-        with open(os.path.join(BASE, nome), encoding="utf-8") as f:
+        with open(os.path.join(DADOS, nome), encoding="utf-8") as f:
             dados.update(json.load(f))
     except (OSError, ValueError):
         pass
@@ -207,14 +159,15 @@ def carregar_json(nome, padrao):
 
 
 def salvar_json(nome, dados):
+    caminho = os.path.join(DADOS, nome)
     try:
-        with open(os.path.join(BASE, nome), "w", encoding="utf-8") as f:
+        with open(caminho + ".tmp", "w", encoding="utf-8") as f:
             json.dump(dados, f, ensure_ascii=False, indent=2)
-    except OSError:
-        pass
+        os.replace(caminho + ".tmp", caminho)
+    except OSError as erro:
+        print(f"[aviso] não foi possível salvar {caminho}: {erro}")
 
 
-# ============================ CORES ============================
 def misturar(c1, c2, t):
     a, b = pygame.Color(c1), pygame.Color(c2)
     return pygame.Color(int(a.r + (b.r - a.r) * t), int(a.g + (b.g - a.g) * t),
@@ -229,8 +182,7 @@ def clarear(c, t=0.25):
     return misturar(c, "#ffffff", t)
 
 
-# ============================ TEXTO ============================
-ESCALA_FONTE = [1.0]   # muda com "Tamanho da Fonte" nas opções (12 pt = 1.0)
+ESCALA_FONTE = [1.0]
 _cache_fontes = {}
 _arquivo_fonte = sorted(glob.glob(os.path.join(BASE, "fonts", "*.ttf")))
 
@@ -290,7 +242,6 @@ def paragrafo(surf, txt, tam, cor, centro_x, y, largura):
     return y
 
 
-# ============================= SONS ============================
 class Sons:
     """Sons gerados por código (não precisa de arquivos)."""
 
@@ -331,9 +282,6 @@ class Sons:
             som.set_volume(self.volume / 10)
             som.play()
 
-
-# ============================ ÍCONES ===========================
-# Todos recebem (superfície, centro, tamanho, cor_de_fundo)
 
 def icone_play(s, c, t, fundo=AZUL):
     pygame.draw.circle(s, AZUL_ESCURO, c, int(t * 0.5))
@@ -493,8 +441,7 @@ def ondas(s, x0, x1, y, fase, linhas=4):
         pygame.draw.lines(s, AZUL_ONDAS, False, pts, 7)
 
 
-# ======================== WIDGETS DE UI ========================
-UI = {"mao": False}  # se algum elemento clicável está sob o mouse
+UI = {"mao": False}
 
 
 class Botao:
@@ -569,7 +516,7 @@ class Dropdown:
 
     def evento(self, ev, jogo):
         if ev.type != pygame.MOUSEBUTTONDOWN or ev.button != 1:
-            return self.aberto  # se aberto, "segura" os outros eventos
+            return self.aberto
         if self.aberto:
             for i, r in enumerate(self._itens()):
                 if r.collidepoint(ev.pos):
@@ -633,11 +580,10 @@ class Seletor:
         texto(s, f"{self.valor}{self.sufixo}", 15, PRETO, centro=self.caixa.center)
 
 
-# ============================ DIÁLOGOS =========================
 class Dialogo:
     """Janela modal cinza com borda preta, título e X vermelho (igual ao protótipo)."""
 
-    pausa = True   # enquanto a janela está aberta, o tempo da fase para
+    pausa = True
 
     def __init__(self, jogo, w, h, titulo, tam_titulo=34, com_x=True, centro=None, cor_fundo=CINZA_PAINEL):
         self.jogo = jogo
@@ -647,7 +593,7 @@ class Dialogo:
         self.titulo, self.tam_titulo = titulo, tam_titulo
         self.btn_x = Botao((self.rect.right - 56, self.rect.y + 10, 44, 44), icone=icone_x,
                            transparente=True, tam_icone=36) if com_x else None
-        self.botoes = []  # (Botao, função)
+        self.botoes = []
 
     def fechar(self):
         self.jogo.fechar_dialogo(self)
@@ -732,13 +678,13 @@ class DialogoOpcoes(Dialogo):
                 return
         self.volume.evento(ev, self.jogo)
         self.tam_fonte.evento(ev, self.jogo)
-        if self.volume.valor != self.jogo.sons.volume:   # ouvir o volume na hora
+        if self.volume.valor != self.jogo.sons.volume:
             self.jogo.sons.volume = self.volume.valor
             self.jogo.sons.tocar("clique")
         super().evento(ev)
 
     def fechar(self):
-        self.jogo.sons.volume = self.jogo.config["volume"]  # X descarta mudanças
+        self.jogo.sons.volume = self.jogo.config["volume"]
         super().fechar()
 
     def salvar(self):
@@ -757,7 +703,7 @@ class DialogoOpcoes(Dialogo):
         rotulos = ["Resolução:", "Volume:", "Tamanho da Fonte:", "Dicas:", "HUD:"]
         for txt, y in zip(rotulos, self.linhas_y):
             texto(s, txt, 20, PRETO, midleft=(self.x_rotulo, y + 18), contorno=BRANCO, esp=1)
-        if self.em_jogo:  # na partida a resolução não pode mudar (igual ao protótipo)
+        if self.em_jogo:
             texto(s, self.nome_res, 16, PRETO, midleft=(self.resolucao.rect.x + 8, self.linhas_y[0] + 18))
         else:
             self.resolucao.desenhar(s, mouse)
@@ -767,7 +713,7 @@ class DialogoOpcoes(Dialogo):
         self.hud.desenhar(s, mouse)
 
     def sobreposicao(self, s, mouse):
-        for d in self.dropdowns:  # listas abertas ficam por cima de tudo
+        for d in self.dropdowns:
             d.desenhar_lista(s, mouse)
 
 
@@ -845,12 +791,10 @@ class DialogoDica(Dialogo):
         f = self.fase
         cx = self.rect.centerx
         y = paragrafo(s, f.nivel["dica"], 16, "#222222", cx, self.rect.y + 98, self.rect.w - 100)
-        # cada fase pode escolher quais tabelas-verdade mostrar (padrão: AND, OR e NOT)
         tabelas = f.nivel.get("tabelas", ("AND", "OR", "NOT"))
         deslocs = {1: (0,), 2: (-160, 160), 3: (-300, 0, 300)}[len(tabelas)]
         for tipo, x in zip(tabelas, deslocs):
             self.tabela(s, tipo, cx + x, y + 30)
-        # e também as duas linhas de rodapé
         rodape = f.nivel.get("rodape", [
             "FIO: a saída é igual à entrada (só passa o sinal adiante).",
             "NOT e FIO têm 1 entrada: AND e OR não cabem nos lugares de 1 entrada."])
@@ -898,7 +842,7 @@ def desenhar_opcao_porta(s, c, tipo, habilitado):
 
 class DialogoCircuito(Dialogo):
     """Janela com o circuito (árvore de portas) que controla uma válvula (Fig. 9 do protótipo)."""
-    pausa = False            # o tempo continua correndo enquanto o aluno pensa!
+    pausa = False
     GW, GH, PINO = 70, 90, 17
 
     def __init__(self, jogo, fase, valvula):
@@ -910,7 +854,6 @@ class DialogoCircuito(Dialogo):
         self.painel = None
         self.montar_layout()
 
-    # ---------- layout automático da árvore ----------
     def montar_layout(self):
         raiz = self.valvula.circuito
         folhas = []
@@ -923,7 +866,6 @@ class DialogoCircuito(Dialogo):
                     coletar(f, no)
         coletar(raiz, None)
 
-        # entradas da mesma porta ficam coladas (nos pinos); entre portas diferentes, espaço grande
         juntos = [i > 0 and folhas[i][1] is folhas[i - 1][1] and
                   all(isinstance(c, Entrada) for c in folhas[i][1].filhos) for i in range(len(folhas))]
         n_grandes = sum(1 for i in range(1, len(folhas)) if not juntos[i])
@@ -976,7 +918,6 @@ class DialogoCircuito(Dialogo):
             return (filho.x, self.rect.bottom - 4)
         return (filho.x, filho.y - self.GH / 2 + 6)
 
-    # ---------- painel "Substituir Por" ----------
     def abrir_painel(self, no):
         self.selecionado = no
         opcoes = self.fase.nivel.get("opcoes", OPCOES_PADRAO)
@@ -1035,7 +976,6 @@ class DialogoCircuito(Dialogo):
                 return
         super().evento(ev)
 
-    # ---------- desenho ----------
     def conteudo(self, s, mouse):
         v = self.valvula
         raiz = v.circuito
@@ -1044,7 +984,6 @@ class DialogoCircuito(Dialogo):
         def cor_sinal(no):
             return AMARELO if (mostrar and no.calcular()) else PRETO
 
-        # fios
         for no in raiz.portas():
             for filho, pino, conectado in self.ligacoes(no):
                 x0, y0 = self.saida_de(filho)
@@ -1056,13 +995,11 @@ class DialogoCircuito(Dialogo):
                     pts = [(x0, y0), (x0, ym), (x1, ym), (x1, y1)]
                 if conectado:
                     linha_grossa(s, cor_sinal(filho), pts, 9)
-                else:  # entrada sobrando (porta de 1 entrada num lugar de 2)
+                else:
                     linha_grossa(s, "#b8b8b8", pts, 5)
                     pygame.draw.circle(s, "#b8b8b8", (int(x1), int(y1)), 7, 2)
-        # saída da raiz até o Gate
         linha_grossa(s, cor_sinal(raiz), [(raiz.x, raiz.y - self.GH / 2 + 6), self.gate_c], 9)
 
-        # portas
         for no in raiz.portas():
             r = self.rect_porta(no)
             hover = r.collidepoint(mouse) and not no.fixo and not (self.painel and self.painel.collidepoint(mouse))
@@ -1082,7 +1019,6 @@ class DialogoCircuito(Dialogo):
             if no.fixo:
                 icone_cadeado(s, (r.right - 4, r.y + 6), 26)
 
-        # Gate (verde = 1, vermelho = 0)
         saida = raiz.calcular()
         cor_gate = "#16a05a" if saida else "#ff5a2a"
         if not mostrar:
@@ -1106,7 +1042,6 @@ class DialogoCircuito(Dialogo):
             b.desenhar(s, mouse)
 
 
-# ======================== CAMINHOS (canos) =====================
 def _segmentos(caminho):
     for a, b in zip(caminho, caminho[1:]):
         yield a, b, math.dist(a, b)
@@ -1154,7 +1089,7 @@ def desenhar_cano(s, caminho):
     linha_grossa(s, CANO, pts, 32)
     total = comprimento(caminho)
     d = 60
-    while d < total - 20:  # luvas/emendas do cano
+    while d < total - 20:
         (x, y), (dx, dy) = ponto_em(caminho, d)
         r = pygame.Rect(0, 0, 14 if dx else 48, 48 if dx else 14)
         r.center = (x, y)
@@ -1222,7 +1157,7 @@ def forma_porta(tipo, w, h, vertical=False):
         baixo = bezier((xf, cy), (xs + (xf - xs) * 0.6, y1), (xs, y1))
         tras = bezier((xs, y1), (xs + (xf - xs) * 0.25, cy), (xs, y0))
         pts = topo + baixo[1:] + tras[1:]
-    else:  # NOT (e qualquer outra coisa de 1 entrada)
+    else:
         pts = [(x0, y0), (xf, cy), (x0, y1)]
     pygame.draw.polygon(s, BRANCO, pts)
     pygame.draw.lines(s, PRETO, True, pts, 4)
@@ -1237,7 +1172,6 @@ def forma_porta(tipo, w, h, vertical=False):
     return s
 
 
-# ======================= MODELO DO CIRCUITO =====================
 class Entrada:
     """Sinal fixo (0 ou 1) que entra por baixo do circuito."""
 
@@ -1295,7 +1229,7 @@ class Valvula:
     def __init__(self, dados, caminho, cano):
         self.nome, self.objetivo = dados["nome"], dados["objetivo"]
         self.pos, self.caixa = dados["pos"], dados["caixa"]
-        self.cano = cano  # "agua" ou o índice do veneno
+        self.cano = cano
         self.d = dist_no_caminho(caminho, self.pos)
         _, (dx, dy) = ponto_em(caminho, self.d)
         self.cano_horizontal = abs(dx) > abs(dy)
@@ -1308,16 +1242,15 @@ class Valvula:
         return bool(self.circuito.calcular())
 
     def barreira(self):
-        if self.cano_horizontal:   # barreira em pé, sobe para abrir
+        if self.cano_horizontal:
             r = pygame.Rect(0, 0, 28, 84)
             r.center = (self.pos[0], self.pos[1] - 80 * self.abertura)
-        else:                      # barreira deitada, vai para a direita para abrir
+        else:
             r = pygame.Rect(0, 0, 84, 28)
             r.center = (self.pos[0] + 80 * self.abertura, self.pos[1])
         return r
 
 
-# ============================ CENAS ============================
 class MenuPrincipal:
     def __init__(self, jogo):
         self.jogo = jogo
@@ -1410,7 +1343,7 @@ class SelecaoFases:
 
 
 class Fase:
-    VELOCIDADE = 420  # pixels por segundo
+    VELOCIDADE = 420
 
     def __init__(self, jogo, indice):
         self.jogo, self.indice = jogo, indice
@@ -1421,7 +1354,7 @@ class Fase:
         self.valvulas = []
         for dados in self.nivel["valvulas"]:
             cano = "agua"
-            for i, cv in enumerate(self.venenos):   # em qual cano a válvula está?
+            for i, cv in enumerate(self.venenos):
                 try:
                     dist_no_caminho(cv, dados["pos"])
                     cano = i
@@ -1432,21 +1365,19 @@ class Fase:
         self.juncoes = [dist_no_caminho(self.caminho, cv[-1]) for cv in self.venenos]
 
         self.tempo = float(self.nivel.get("tempo", TEMPO_FASE))
-        self.estado = "config"   # config -> fluindo -> fim
-        self.travadas = None     # saídas dos circuitos quando a energia foi ligada
+        self.estado = "config"
+        self.travadas = None
         self.t_fluxo = 0.0
         self.t_anim = 0.0
         self.trocas = 0
         self.aviso, self.t_aviso = "", 0.0
 
-        # HUD (canto superior direito, igual ao protótipo)
         self.btn_dica = Botao((1094, 12, 54, 54), icone=lambda s, c, t, f: icone_lampada(
             s, c, t, f, self.jogo.config["dicas"]), transparente=True)
         self.btn_opcoes = Botao((1154, 12, 54, 54), icone=icone_engrenagem, transparente=True)
         self.btn_pausa = Botao((1214, 12, 54, 54), icone=icone_x, transparente=True)
         self.btn_energia = Botao((24, 646, 240, 56), "Ligar energia!", 19, raio=28, som="agua")
 
-    # ---------- lógica ----------
     def valvula_aberta(self, v):
         return self.estado != "config" and self.travadas[self.valvulas.index(v)]
 
@@ -1485,7 +1416,7 @@ class Fase:
         if self.estado != "config":
             return
         self.estado = "fluindo"
-        self.t_fluxo = -0.7          # primeiro as válvulas se mexem, depois o líquido anda
+        self.t_fluxo = -0.7
         self.travadas = [v.saida() for v in self.valvulas]
         self.jogo.dialogos = [d for d in self.jogo.dialogos if not isinstance(d, DialogoCircuito)]
         if por_tempo:
@@ -1501,7 +1432,7 @@ class Fase:
                 if self.estado == "config":
                     j.sons.tocar("agua")
                 self.ligar_energia()
-            else:   # teclas 1, 2, 3... abrem o circuito de cada válvula
+            else:
                 nome = pygame.key.name(ev.key)
                 if nome.isdigit() and 1 <= int(nome) <= len(self.valvulas) and self.estado == "config":
                     j.sons.tocar("clique")
@@ -1565,14 +1496,12 @@ class Fase:
             j.sons.tocar("derrota")
         j.abrir_dialogo(DialogoResultado(j, self, venceu, msg))
 
-    # ---------- desenho ----------
     def desenhar(self, s, mouse):
         cfg = self.jogo.config
         hud = cfg["hud"]
         agua, venenos = self.frentes()
         chegou_agua, chegou_veneno = self.chegou()
 
-        # canos e líquidos
         for cv in self.venenos:
             desenhar_cano(s, cv)
         desenhar_cano(s, self.caminho)
@@ -1583,11 +1512,10 @@ class Fase:
                 linha_grossa(s, VERDE_VENENO, trecho(self.caminho, self.juncoes[i],
                                                      self.juncoes[i] + no_principal), 20)
         fim = self.caminho[-1]
-        if (chegou_agua or chegou_veneno) and self.estado == "fluindo":   # jato caindo
+        if (chegou_agua or chegou_veneno) and self.estado == "fluindo":
             pygame.draw.line(s, VERDE_VENENO if chegou_veneno else AGUA,
                              (fim[0], fim[1] + 18), (fim[0], fim[1] + 45), 12)
 
-        # torneira e barris
         ini = self.caminho[0]
         pygame.draw.rect(s, CANO_ESCURO, (ini[0] - 24, ini[1] - 22, 48, 24), border_radius=4)
         gota_y = ini[1] - 55 + math.sin(self.t_anim * 4) * 3
@@ -1596,13 +1524,11 @@ class Fase:
         for cv in self.venenos:
             self.desenhar_barril(s, cv[0])
 
-        # válvulas
         for v in self.valvulas:
             self.desenhar_valvula(s, v, mouse, hud, cfg["dicas"])
 
         self.desenhar_banheira(s, chegou_agua, chegou_veneno)
 
-        # HUD superior
         if hud:
             seg = math.ceil(self.tempo)
             texto(s, f"Tempo: {seg // 60}:{seg % 60:02d}", 22, BRANCO if seg > 10 else "#ff5252",
@@ -1634,7 +1560,6 @@ class Fase:
         cx, cy = r.center
         bx, by = barreira.center
 
-        # haste da válvula (com corrente elétrica correndo quando energizada)
         pygame.draw.line(s, "#555555", v.caixa, barreira.center, 8)
         if energizada:
             pygame.draw.line(s, AMARELO, v.caixa, barreira.center, 4)
@@ -1647,9 +1572,8 @@ class Fase:
                     d += 18
         desenhar_barreira(s, barreira)
 
-        # brilho pulsante atrás da placa
         if energizada:
-            ligou_ha = max(0.0, self.t_fluxo + 0.7)        # flash forte logo que liga
+            ligou_ha = max(0.0, self.t_fluxo + 0.7)
             pulso = 0.5 + 0.5 * math.sin(t * 6)
             raio_brilho = int(52 + 10 * pulso + max(0.0, 30 * (1 - ligou_ha * 3)))
             halo = pygame.Surface((raio_brilho * 2, raio_brilho * 2), pygame.SRCALPHA)
@@ -1673,10 +1597,9 @@ class Fase:
         pygame.draw.polygon(s, "#444444", octogono(rr.center, 24), 3)
         raio_eletrico(s, rr.center, 31, energizada)
 
-        # faíscas em volta da placa energizada
         if energizada:
             for k in range(6):
-                if math.sin(t * 13 + k * 2.1) < 0.1:      # piscam em momentos diferentes
+                if math.sin(t * 13 + k * 2.1) < 0.1:
                     continue
                 ang = k * math.pi / 3 + t * 1.5
                 x0, y0 = cx + math.cos(ang) * 38, cy + math.sin(ang) * 38
@@ -1692,7 +1615,7 @@ class Fase:
             pygame.draw.line(s, "#555555", (corpo.x + 3, yy), (corpo.right - 3, yy), 4)
         pygame.draw.ellipse(s, VERDE_VENENO, (corpo.x + 4, corpo.y - 8, corpo.w - 8, 18))
         pygame.draw.ellipse(s, "#1a1a1a", (corpo.x + 4, corpo.y - 8, corpo.w - 8, 18), 2)
-        c = corpo.center  # caveirinha
+        c = corpo.center
         pygame.draw.circle(s, BRANCO, c, 11)
         pygame.draw.rect(s, BRANCO, (c[0] - 6, c[1] + 6, 12, 7))
         for dx in (-4, 4):
@@ -1703,7 +1626,7 @@ class Fase:
         cab = (fx + 82, fy + 28)
         morto = self.estado != "config" and chegou_veneno
         feliz = chegou_agua and not chegou_veneno
-        if morto:   # caveira
+        if morto:
             pygame.draw.circle(s, "#f4f4f4", cab, 22)
             pygame.draw.circle(s, "#999999", cab, 22, 2)
             pygame.draw.rect(s, "#f4f4f4", (cab[0] - 12, cab[1] + 12, 24, 12), border_radius=3)
@@ -1713,7 +1636,7 @@ class Fase:
                                            (cab[0] + 3, cab[1] + 11)])
         else:
             pygame.draw.circle(s, "#f1c27d", cab, 22)
-            pygame.draw.ellipse(s, BRANCO, (cab[0] - 22, cab[1] - 32, 44, 24))  # toalha
+            pygame.draw.ellipse(s, BRANCO, (cab[0] - 22, cab[1] - 32, 44, 24))
             pygame.draw.ellipse(s, "#cfcfcf", (cab[0] - 22, cab[1] - 32, 44, 24), 2)
             for dx in (-7, 7):
                 pygame.draw.circle(s, PRETO, (cab[0] + dx, cab[1] + 2), 3)
@@ -1740,7 +1663,6 @@ class Fase:
                     pygame.draw.circle(s, BRANCO, (fx - 30 + i * 22, int(y)), 4, 1)
 
 
-# ============================= JOGO ============================
 class Jogo:
     def __init__(self):
         pygame.init()
@@ -1748,7 +1670,7 @@ class Jogo:
         self.config = carregar_json("config.json", CONFIG_PADRAO)
         if SALVAR_PROGRESSO:
             self.progresso = carregar_json("progresso.json", PROGRESSO_PADRAO)
-        else:   # cada vez que o jogo abre, começa do zero
+        else:
             self.progresso = {"desbloqueadas": 1, "concluidas": []}
         self.janela = None
         self.aplicar_config(True)
@@ -1789,7 +1711,6 @@ class Jogo:
 
     def iniciar_fase(self, i):
         if NIVEIS[i].get("em_desenvolvimento") and not TESTAR_FASES_EM_DESENVOLVIMENTO:
-            # abre o aviso por cima da tela atual (ex.: por cima do "Você Venceu!!")
             self.abrir_dialogo(DialogoAviso(
                 self, f"Fase {i + 1}",
                 "Esta fase ainda está em desenvolvimento. Em breve, novos desafios com portas lógicas!"))
@@ -1828,7 +1749,7 @@ class Jogo:
                 alvo.evento(ev)
 
             self.mouse = self.para_virtual(pygame.mouse.get_pos())
-            if all(not d.pausa for d in self.dialogos):   # a maioria das janelas pausa o jogo
+            if all(not d.pausa for d in self.dialogos):
                 self.cena.atualizar(dt)
 
             UI["mao"] = False
